@@ -2,8 +2,8 @@
 /**
  * Plugin Name: Pabilo Payment Gateway for WooCommerce
  * Plugin URI: https://github.com/AndrusGerman/pabilo-payment-gateway-for-woocommerce
- * Description: Accept Pago Móvil and bank transfers from Venezuela (Banco de Venezuela, Mercantil, Banesco, Provincial) via Pabilo.
- * Version: 1.0.8
+ * Description: Offer one or more receiving accounts, including Binance, with a single Pabilo V2 payment link.
+ * Version: 1.1.0
  * Author: Pabilo
  * Author URI: https://github.com/AndrusGerman
  * License: GPLv2 or later
@@ -18,7 +18,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
-define( 'PABILOPG_VERSION', '1.0.8' );
+define( 'PABILOPG_VERSION', '1.1.0' );
 define( 'PABILOPG_PLUGIN_FILE', __FILE__ );
 
 add_action( 'plugins_loaded', 'pabilopg_gateway_init', 11 );
@@ -33,7 +33,8 @@ function pabilopg_gateway_init() {
 	class Pabilo_PG_Gateway extends WC_Payment_Gateway {
 
         public $api_key = '';
-        public $user_bank_id = '';
+        public $user_bank_ids = array();
+        private $accounts_loaded = false;
         private $bank_connection_error = '';
 
 
@@ -42,7 +43,7 @@ function pabilopg_gateway_init() {
 			$this->icon               = 'https://pabilo.app/pabilo_favicon_light.png'; // URL of the icon that will be displayed on checkout page near your gateway name
 			$this->has_fields         = false;
 			$this->method_title       = __( 'Pasarela de Pago Pabilo', 'pabilo-payment-gateway-for-woocommerce' );
-			$this->method_description = __( 'Acepta pagos vía Pago Móvil y Transferencia Bancaria (Banco de Venezuela, Mercantil, Banesco, Provincial) de forma segura con Pabilo.', 'pabilo-payment-gateway-for-woocommerce' );
+			$this->method_description = __( 'Ofrece varias cuentas para recibir pagos con un solo enlace de Pabilo, incluidos Pago Móvil, transferencias y Binance.', 'pabilo-payment-gateway-for-woocommerce' );
 
 			// Load the settings.
 			$this->init_form_fields();
@@ -53,7 +54,7 @@ function pabilopg_gateway_init() {
 			$this->description  = $this->get_option( 'description' );
 			$this->enabled      = $this->get_option( 'enabled' ); // Explicitly load enabled status
 			$this->api_key      = trim( (string) $this->get_option( 'api_key' ) );
-			$this->user_bank_id = trim( (string) $this->get_option( 'user_bank_id' ) );
+			$this->form_fields['user_bank_ids']['options'] = $this->get_bank_accounts_and_user_info();
 
 			// Actions
 			add_action( 'woocommerce_update_options_payment_gateways_' . $this->id, array( $this, 'process_admin_options' ) );
@@ -67,15 +68,61 @@ function pabilopg_gateway_init() {
 		 * @return bool
 		 */
         public function is_available() {
-            return '' !== $this->api_key && '' !== $this->user_bank_id && parent::is_available();
+            return '' !== $this->api_key && ! empty( $this->user_bank_ids ) && parent::is_available();
         }
 
         public function validate_api_key_field( $key, $value ) {
-            return trim( (string) $value );
+            return is_string( $value ) ? trim( $value ) : '';
         }
 
-        public function validate_user_bank_id_field( $key, $value ) {
-            return sanitize_text_field( trim( (string) $value ) );
+        // Read the scalar setting used through 1.0.8 until WooCommerce saves the new array.
+        public function init_settings() {
+            parent::init_settings();
+            $saved = isset( $this->settings['user_bank_ids'] )
+                ? $this->settings['user_bank_ids']
+                : ( isset( $this->settings['user_bank_id'] ) ? $this->settings['user_bank_id'] : array() );
+            $this->user_bank_ids = self::bank_ids( $saved );
+            $this->settings['user_bank_ids'] = $this->user_bank_ids;
+            unset( $this->settings['user_bank_id'] );
+        }
+
+        private static function bank_ids( $values ) {
+            $ids = array();
+            foreach ( (array) $values as $value ) {
+                if ( is_string( $value ) && preg_match( '/^[a-f0-9]{24}$/iD', trim( $value ) ) ) {
+                    $ids[] = strtolower( trim( $value ) );
+                }
+            }
+            return array_values( array_unique( $ids ) );
+        }
+
+        public function validate_user_bank_ids_field( $key, $value ) {
+            // WooCommerce validates the API key first. Accounts from another key need re-selection.
+            if ( $this->api_key !== $this->get_option( 'api_key' ) || '' === $this->api_key ) {
+                return array();
+            }
+            if ( ! $this->accounts_loaded ) {
+                return $this->user_bank_ids;
+            }
+            $ids = self::bank_ids( $value );
+            $allowed = array_keys( $this->form_fields[ $key ]['options'] );
+            if ( array_diff( $ids, $allowed ) || ( ! empty( $value ) && empty( $ids ) ) ) {
+                throw new Exception( __( 'Selecciona únicamente cuentas disponibles para esta API Key.', 'pabilo-payment-gateway-for-woocommerce' ) );
+            }
+            return $ids;
+        }
+
+        public function process_admin_options() {
+            $old_key = $this->api_key;
+            $saved = parent::process_admin_options();
+            $this->init_settings();
+            $this->api_key = trim( (string) $this->get_option( 'api_key' ) );
+            if ( $old_key !== $this->api_key ) {
+                $this->bank_connection_error = '';
+                $this->accounts_loaded = false;
+                $this->form_fields['user_bank_ids']['options'] = $this->get_bank_accounts_and_user_info();
+            }
+            return $saved;
         }
 
         public function admin_options() {
@@ -86,9 +133,9 @@ function pabilopg_gateway_init() {
             if ( 'yes' !== $this->enabled ) {
                 $messages[] = __( 'El método está desactivado.', 'pabilo-payment-gateway-for-woocommerce' );
             } elseif ( '' === $this->api_key ) {
-                $messages[] = __( 'Guarda primero tu API Key. Después selecciona la cuenta bancaria y vuelve a guardar para mostrar Pabilo en el checkout.', 'pabilo-payment-gateway-for-woocommerce' );
-            } elseif ( '' === $this->user_bank_id ) {
-                $messages[] = __( 'Selecciona una cuenta bancaria habilitada para enlaces de pago y guarda los cambios. Sin ella, Pabilo no aparece en el checkout.', 'pabilo-payment-gateway-for-woocommerce' );
+                $messages[] = __( 'Guarda primero tu API Key. Después selecciona una o varias cuentas y vuelve a guardar para mostrar Pabilo en el checkout.', 'pabilo-payment-gateway-for-woocommerce' );
+            } elseif ( empty( $this->user_bank_ids ) ) {
+                $messages[] = __( 'Selecciona al menos una cuenta y guarda los cambios para mostrar Pabilo al pagar.', 'pabilo-payment-gateway-for-woocommerce' );
             }
             if ( '' !== $this->bank_connection_error ) {
                 $messages[] = $this->bank_connection_error;
@@ -162,7 +209,7 @@ function pabilopg_gateway_init() {
             }
             $request['headers']['Content-Type'] = 'application/json';
             $request['body'] = '{}';
-            $probe = wp_remote_post( 'https://api.pabilo.app/v1/paymentlink', $request );
+            $probe = wp_remote_post( 'https://api.pabilo.app/v2/paymentlink', $request );
             if ( is_wp_error( $probe ) ) {
                 $result['result'] = 'CONNECTION_ERROR';
                 $result['message'] = 'No se pudo completar la prueba de acceso a Pabilo. Revisa la conexión del servidor.';
@@ -174,7 +221,7 @@ function pabilopg_gateway_init() {
             if ( ! is_array( $data ) ) {
                 $result['result'] = 'NON_JSON_RESPONSE';
                 $result['message'] = 'La ruta devolvió una respuesta no JSON. No se pudo identificar el motivo del rechazo ni confirmar el acceso.';
-            } elseif ( 400 === $result['probe_http'] && false !== stripos( $message, 'invalid user_bank_id' ) ) {
+            } elseif ( 400 === $result['probe_http'] && ( false !== stripos( $message, 'methods is required' ) || 'BAD_REQUEST' === ( $data['error'] ?? '' ) ) ) {
                 $result['result'] = 'CREATE_ROUTE_REACHED';
                 $result['message'] = 'La ruta recibió la prueba y rechazó la ausencia de cuenta bancaria, como se esperaba. No se creó ningún enlace. Esta prueba no valida la cuenta ni sus permisos y no garantiza que un cobro real pueda crearse.';
             } elseif ( 403 === $result['probe_http'] && false !== stripos( $message, 'Se requiere permiso de escritura de enlaces de pago para esta clave' ) ) {
@@ -211,14 +258,14 @@ function pabilopg_gateway_init() {
 					'title'       => __( 'Título', 'pabilo-payment-gateway-for-woocommerce' ),
 					'type'        => 'text',
 					'description' => __( 'Este título es el que el usuario ve durante el pago.', 'pabilo-payment-gateway-for-woocommerce' ),
-					'default'     => __( 'Pago Móvil / Transferencia (Pabilo)', 'pabilo-payment-gateway-for-woocommerce' ),
+					'default'     => __( 'Pagar con Pabilo', 'pabilo-payment-gateway-for-woocommerce' ),
 					'desc_tip'    => true,
 				),
 				'description' => array(
 					'title'       => __( 'Descripción', 'pabilo-payment-gateway-for-woocommerce' ),
 					'type'        => 'textarea',
 					'description' => __( 'Descripción del método de pago que el cliente verá en el checkout.', 'pabilo-payment-gateway-for-woocommerce' ),
-					'default'     => __( 'Realiza tu pago de forma segura con Pago Móvil o Transferencia Bancaria.', 'pabilo-payment-gateway-for-woocommerce' ),
+					'default'     => __( 'Continúa en Pabilo para ver los datos de pago y confirmar tu operación.', 'pabilo-payment-gateway-for-woocommerce' ),
 					'desc_tip'    => true,
 				),
 				'api_key' => array(
@@ -227,14 +274,16 @@ function pabilopg_gateway_init() {
 					'description' => __( 'Ingresa tu API Key de Pabilo. Se conectará automáticamente para obtener tu usuario.', 'pabilo-payment-gateway-for-woocommerce' ),
 					'desc_tip'    => true,
 				),
-				'user_bank_id' => array(
-					'title'       => __( 'Cuenta Bancaria', 'pabilo-payment-gateway-for-woocommerce' ),
-					'type'        => 'select',
-					'description' => __( 'Selecciona la cuenta bancaria para recibir los pagos.', 'pabilo-payment-gateway-for-woocommerce' ),
-					'options'     => $this->get_bank_accounts_and_user_info(),
-					'default'     => '',
-					'desc_tip'    => true,
-				),
+                'user_bank_ids' => array(
+                    'title'          => __( 'Cuentas de cobro', 'pabilo-payment-gateway-for-woocommerce' ),
+                    'type'           => 'multiselect',
+                    'class'          => 'wc-enhanced-select',
+                    'css'            => 'min-width: 300px; max-width: 100%;',
+                    'select_buttons' => true,
+                    'description'    => __( 'Elige una o varias cuentas. El comprador selecciona dónde pagar al abrir el enlace. Todas cobran el mismo total del pedido.', 'pabilo-payment-gateway-for-woocommerce' ),
+                    'options'        => array(),
+                    'default'        => array(),
+                ),
 			);
 		}
 
@@ -242,29 +291,25 @@ function pabilopg_gateway_init() {
 		 * Fetch user info and bank accounts from Pabilo API
 		 */
         private function get_bank_accounts_and_user_info() {
-            $options = array( '' => __( 'Selecciona una cuenta bancaria', 'pabilo-payment-gateway-for-woocommerce' ) );
-            $settings = get_option( 'woocommerce_pabilo_gateway_settings', array() );
-            $api_key = isset( $settings['api_key'] ) ? trim( (string) $settings['api_key'] ) : '';
-            $saved_bank = isset( $settings['user_bank_id'] ) ? trim( (string) $settings['user_bank_id'] ) : '';
-            if ( '' !== $saved_bank ) {
-                $options[ $saved_bank ] = __( 'Cuenta bancaria guardada', 'pabilo-payment-gateway-for-woocommerce' );
-            }
-            if ( '' === $api_key ) {
-                $options[''] = __( 'Guarda tu API Key primero', 'pabilo-payment-gateway-for-woocommerce' );
+            $options = array();
+            if ( '' === $this->api_key ) {
                 return $options;
             }
+            foreach ( $this->user_bank_ids as $id ) {
+                $options[ $id ] = __( 'Cuenta guardada', 'pabilo-payment-gateway-for-woocommerce' ) . ' · ' . substr( $id, -6 );
+            }
 
-            // Do not perform remote account lookups on storefront, AJAX or unrelated admin pages.
+            // Load remote options only on the gateway settings page.
             // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Only selecting which settings to display.
             $section = isset( $_GET['section'] ) ? sanitize_text_field( wp_unslash( $_GET['section'] ) ) : '';
             if ( ! is_admin() || 'pabilo_gateway' !== $section || ! current_user_can( 'manage_woocommerce' ) ) {
                 return $options;
             }
 
-            $request = array( 'headers' => array( 'appkey' => $api_key ), 'timeout' => 15 );
+            $request = array( 'headers' => array( 'appkey' => $this->api_key ), 'timeout' => 15, 'redirection' => 0 );
             $response_me = wp_remote_get( 'https://api.pabilo.app/me', $request );
             if ( is_wp_error( $response_me ) || 200 !== wp_remote_retrieve_response_code( $response_me ) ) {
-                $this->bank_connection_error = __( 'No se pudo validar la API Key de Pabilo. Revisa la clave y la conexión del servidor. La cuenta guardada se conserva.', 'pabilo-payment-gateway-for-woocommerce' );
+                $this->bank_connection_error = __( 'No se pudo validar la API Key de Pabilo. Revisa la clave y la conexión del servidor. Se conserva la selección guardada.', 'pabilo-payment-gateway-for-woocommerce' );
                 return $options;
             }
             $me = json_decode( wp_remote_retrieve_body( $response_me ), true );
@@ -276,33 +321,56 @@ function pabilopg_gateway_init() {
 
             $response = wp_remote_get( 'https://api.pabilo.app/me/usersbank', $request );
             if ( is_wp_error( $response ) || 200 !== wp_remote_retrieve_response_code( $response ) ) {
-                $this->bank_connection_error = __( 'No se pudieron obtener las cuentas de Pabilo. La cuenta guardada se conserva; revisa los permisos de la API Key y vuelve a intentar.', 'pabilo-payment-gateway-for-woocommerce' );
+                $this->bank_connection_error = __( 'No se pudieron obtener las cuentas de Pabilo. Se conserva la selección guardada. Revisa los permisos de la API Key y vuelve a intentar.', 'pabilo-payment-gateway-for-woocommerce' );
                 return $options;
             }
             $data = json_decode( wp_remote_retrieve_body( $response ), true );
             $banks = isset( $data['user_banks'] ) && is_array( $data['user_banks'] ) ? $data['user_banks'] : ( isset( $data[0] ) ? $data : null );
-            if ( null === $banks ) {
-                $this->bank_connection_error = __( 'Pabilo devolvió una lista de cuentas inválida. La cuenta guardada se conserva.', 'pabilo-payment-gateway-for-woocommerce' );
+            if ( ! is_array( $banks ) ) {
+                $this->bank_connection_error = __( 'Pabilo devolvió una lista de cuentas inválida. Se conserva la selección guardada.', 'pabilo-payment-gateway-for-woocommerce' );
                 return $options;
             }
-            $options = array( '' => __( 'Selecciona una cuenta bancaria', 'pabilo-payment-gateway-for-woocommerce' ) );
+            // Like Pabilo's checkout, hide notification accounts already linked as backups.
+            // The legacy payment_link flag only indicates a DNI/phone pair. Binance does not require it.
+            $linked = array();
             foreach ( $banks as $account ) {
-                if ( ! is_array( $account ) || empty( $account['id'] ) || empty( $account['payment_link'] ) || ! empty( $account['to_trash'] ) || ! empty( $account['is_disabled'] ) ) {
+                foreach ( (array) ( $account['metadata'] ?? array() ) as $meta ) {
+                    if ( 'NOTIFICATION_ACCOUNT_LINK_ID' === ( $meta['key_name'] ?? '' ) && is_string( $meta['key_value'] ?? null ) ) {
+                        $linked[ $meta['key_value'] ] = true;
+                    }
+                }
+            }
+
+            $providers = array(
+                'VE_BAN' => 'Banco de Venezuela', 'VE_MER' => 'Mercantil',
+                'MERCANTIL_EMP_TEST_V1' => 'Mercantil', 'BINANCE_APP' => 'Binance',
+            );
+            $options = array();
+            foreach ( $banks as $account ) {
+                $id = $account['id'] ?? '';
+                if ( ! is_string( $id ) || ! preg_match( '/^[a-f0-9]{24}$/D', $id ) ||
+                    ! empty( $account['to_trash'] ) || ! empty( $account['is_disabled'] ) ||
+                    ! empty( $account['is_block_by_bank'] ) || isset( $linked[ $id ] ) ||
+                    ( isset( $account['user_id'] ) && $account['user_id'] !== $me['user']['id'] ) ) {
                     continue;
                 }
-                $label = ! empty( $account['description'] ) ? (string) $account['description'] : __( 'Cuenta bancaria', 'pabilo-payment-gateway-for-woocommerce' );
-                if ( ! empty( $account['provider'] ) ) {
-                    $providers = array( 'VE_BAN' => 'Banco de Venezuela', 'VE_MER' => 'Mercantil', 'MERCANTIL_EMP_TEST_V1' => 'Mercantil' );
-                    $label .= ' - ' . ( isset( $providers[ $account['provider'] ] ) ? $providers[ $account['provider'] ] : $account['provider'] );
+                $provider = is_string( $account['provider'] ?? null ) ? $account['provider'] : '';
+                $label = $providers[ $provider ] ?? ( $provider ?: __( 'Cuenta', 'pabilo-payment-gateway-for-woocommerce' ) );
+                if ( ! empty( $account['description'] ) ) {
+                    $label .= ' · ' . sanitize_text_field( $account['description'] );
                 }
                 if ( ! empty( $account['default_bank_account']['account_number'] ) ) {
-                    $label .= ' (... ' . substr( (string) $account['default_bank_account']['account_number'], -4 ) . ')';
+                    $label .= ' · •••• ' . substr( (string) $account['default_bank_account']['account_number'], -4 );
+                } else {
+                    $label .= ' · ' . substr( $id, -6 );
                 }
-                $options[ sanitize_text_field( $account['id'] ) ] = $label;
+                $options[ $id ] = $label;
             }
-            if ( 1 === count( $options ) ) {
-                $options[''] = __( 'No hay cuentas habilitadas para enlaces de pago', 'pabilo-payment-gateway-for-woocommerce' );
-                $this->bank_connection_error = __( 'Habilita los enlaces de pago de tu cuenta bancaria en Pabilo y vuelve a cargar esta configuración.', 'pabilo-payment-gateway-for-woocommerce' );
+            $this->accounts_loaded = true;
+            if ( empty( $options ) ) {
+                $this->bank_connection_error = __( 'No hay cuentas disponibles. Revisa las cuentas asignadas a la API Key en Pabilo y comprueba si están bloqueadas, desactivadas o en la papelera.', 'pabilo-payment-gateway-for-woocommerce' );
+            } elseif ( array_diff( $this->user_bank_ids, array_keys( $options ) ) ) {
+                $this->bank_connection_error = __( 'Alguna cuenta guardada ya no está disponible. Revisa la selección y guarda los cambios.', 'pabilo-payment-gateway-for-woocommerce' );
             }
             return $options;
         }
@@ -334,6 +402,9 @@ function pabilopg_gateway_init() {
                     'invalid api key',
                     'inactive api key',
                     'api key disabled',
+                    'invalid or duplicate user_bank_id',
+                    'methods is required',
+                    'cannot quote payment method',
                     'invalid user_bank_id',
                     'webhook or notification by whastapp is required',
                     'invalid payment link type',
@@ -391,27 +462,23 @@ function pabilopg_gateway_init() {
                 return array( 'result' => 'failure' );
             }
 
-            $api_key      = trim( (string) $this->get_option( 'api_key' ) );
-			$user_bank_id = trim( (string) $this->get_option( 'user_bank_id' ) );
-
-			if ( empty( $api_key ) || empty( $user_bank_id ) ) {
-				wc_add_notice( __( 'Error de pago: Falta configuración.', 'pabilo-payment-gateway-for-woocommerce' ), 'error' );
+            $api_key = $this->api_key;
+            if ( '' === $api_key || empty( $this->user_bank_ids ) ) {
+                wc_add_notice( __( 'Error de pago: Falta configuración.', 'pabilo-payment-gateway-for-woocommerce' ), 'error' );
 				return array(
 					'result' => 'failure',
 				);
 			}
 
 			// Reuse existing payment link if order already has one (e.g. user went back and clicked Pay again)
-			$stored_url     = $order->get_meta( '_pabilo_payment_url' );
 			$stored_id      = $order->get_meta( '_pabilo_payment_link_id' );
 			$current_amount = floatval( $order->get_total() );
-			$order_status   = $order->get_status();
 			/* translators: %s: order number */
 			$description    = sprintf( __( 'Orden #%s', 'pabilo-payment-gateway-for-woocommerce' ), $order->get_order_number() );
 
-            if ( ! empty( $stored_url ) && ! empty( $stored_id ) && in_array( $order_status, array( 'pending', 'on-hold', 'failed' ), true ) ) {
-                $existing = $this->get_payment_link_info( $stored_id, $api_key );
-                if ( ! $existing || (string) $existing['id'] !== (string) $stored_id ) {
+            if ( ! empty( $stored_id ) ) {
+                $existing = $this->get_payment_link_info( $stored_id );
+                if ( ! $existing ) {
                     wc_add_notice( __( 'No se pudo consultar el enlace de pago existente. Vuelve a intentar.', 'pabilo-payment-gateway-for-woocommerce' ), 'error' );
                     return array( 'result' => 'failure' );
                 }
@@ -423,51 +490,55 @@ function pabilopg_gateway_init() {
                     $order->payment_complete( $stored_id );
                     return array( 'result' => 'success', 'redirect' => $this->get_return_url( $order ) );
                 }
-                // The API cannot change a link's bank or currency via PATCH.
-                $same_destination = isset( $existing['user_bank_id'], $existing['currency'] )
-                    && (string) $existing['user_bank_id'] === $user_bank_id
-                    && $this->get_api_currency( $existing['currency'] ) === $currency;
-                if ( $same_destination && in_array( $existing['status'], array( 'pending', 'active' ), true ) ) {
+                // A reference is already being reviewed. Its public response intentionally omits accounts.
+                if ( in_array( $existing['status'], array( 'verifying', 'manual_review' ), true ) ) {
+                    return array( 'result' => 'success', 'redirect' => 'https://pabilo.app/pay/' . $stored_id );
+                }
+                $open = in_array( $existing['status'], array( 'pending', 'active', 'failed' ), true );
+                if ( $open && ( empty( $existing['user_id'] ) || empty( $existing['currency'] ) || ! self::link_bank_ids( $existing ) ) ) {
+                    wc_add_notice( __( 'No se pudo comprobar la cuenta del enlace. Vuelve a intentar.', 'pabilo-payment-gateway-for-woocommerce' ), 'error' );
+                    return array( 'result' => 'failure' );
+                }
+                // Compare the set, not its first member or the order of selection.
+                if ( $open && $this->same_accounts( $existing ) && $this->get_api_currency( $existing['currency'] ) === $currency ) {
                     $amount_unchanged = isset( $existing['amount'] ) && is_numeric( $existing['amount'] )
                         && abs( (float) $existing['amount'] - $current_amount ) < 0.00001;
                     if ( ! $amount_unchanged && ! $this->patch_payment_link( $stored_id, $current_amount, $description, $api_key ) ) {
                         wc_add_notice( __( 'No se pudo actualizar el enlace de pago. Vuelve a intentar.', 'pabilo-payment-gateway-for-woocommerce' ), 'error' );
                         return array( 'result' => 'failure' );
                     }
-                    $order->update_meta_data( '_pabilo_payment_link_amount', $current_amount );
-                    $order->update_meta_data( '_pabilo_payment_link_currency', $currency );
-                    $order->update_meta_data( '_pabilo_payment_link_bank_id', $user_bank_id );
-                    if ( ! empty( $existing['user_id'] ) ) {
-                        $order->update_meta_data( '_pabilo_payment_link_user_id', (string) $existing['user_id'] );
-                    }
-                    $order->save();
-                    return array( 'result' => 'success', 'redirect' => $stored_url );
+                    $this->save_link( $order, $existing, $current_amount, $currency );
+                    return array( 'result' => 'success', 'redirect' => 'https://pabilo.app/pay/' . $stored_id );
                 }
-                // Expired links and links for another bank/currency cannot be reused.
+                if ( ! $open && ! in_array( $existing['status'], array( 'expired', 'canceled', 'stopped' ), true ) ) {
+                    wc_add_notice( __( 'Consulta con la tienda el estado de tu pago antes de volver a pagar.', 'pabilo-payment-gateway-for-woocommerce' ), 'error' );
+                    return array( 'result' => 'failure' );
+                }
             }
 
-			// Prepare payload - format must match Pabilo API expectations
-			$amount  = $current_amount;
-			$payload = array(
-				'name'                     => '',
-				'amount'                   => $amount,
-				'currency'                 => $currency,
-                'is_usd'                   => 'USD' === $currency, // Compatibility with older Pabilo APIs.
-                'payment_link_origin'      => 'api',
-				'description'              => $description,
-				'notification_by_whastapp' => false,
-				'webhook_url'              => add_query_arg( 'order_id', $order_id, WC()->api_request_url( 'Pabilo_PG_Gateway' ) ),
-				'user_bank_id'             => $user_bank_id,
-				'redirect_url'             => $this->get_return_url( $order ),
-			);
+            $methods = array();
+            foreach ( $this->user_bank_ids as $bank_id ) {
+                $methods[] = array( 'user_bank_id' => $bank_id );
+            }
+            $payload = array(
+                'name'                => $description,
+                'amount'              => $current_amount,
+                'currency'            => $currency,
+                'payment_link_origin' => 'api',
+                'description'         => $description,
+                'webhook_url'         => add_query_arg( 'order_id', $order_id, WC()->api_request_url( 'Pabilo_PG_Gateway' ) ),
+                'methods'             => $methods,
+                'redirect_url'        => $this->get_return_url( $order ),
+            );
 
-			$response = wp_remote_post( 'https://api.pabilo.app/v1/paymentlink', array(
+			$response = wp_remote_post( 'https://api.pabilo.app/v2/paymentlink', array(
 				'headers' => array(
 					'Content-Type' => 'application/json',
 					'appkey'       => $api_key,
 				),
 				'body'    => wp_json_encode( $payload ),
 				'timeout' => 45,
+                'redirection' => 0,
 			) );
 
             if ( is_wp_error( $response ) ) {
@@ -483,60 +554,16 @@ function pabilopg_gateway_init() {
                 return array( 'result' => 'failure' );
             }
 
-			// Debug API Response (only when WC logging is enabled)
-			$logger = wc_get_logger();
-			$logger->debug( 'Pabilo payment link response HTTP ' . $response_code, array( 'source' => 'pabilo-gateway' ) );
-
-
-			// API returns: { "message": "...", "paymentlink": { "url": "https://pabilo.app/pay/..." } }
-			$payment_url = '';
-			if ( isset( $data['paymentlink']['url'] ) ) {
-				$payment_url = $data['paymentlink']['url'];
-			} elseif ( isset( $data['url'] ) ) {
-				$payment_url = $data['url'];
-			} elseif ( isset( $data['payment_link']['url'] ) ) {
-				$payment_url = $data['payment_link']['url'];
-			} elseif ( isset( $data['payment_link'] ) && is_string( $data['payment_link'] ) ) {
-				$payment_url = $data['payment_link'];
-			} elseif ( isset( $data['link'] ) ) {
-				$payment_url = $data['link'];
-			}
-
-			if ( ! empty( $payment_url ) && is_string( $payment_url ) && 'https' === wp_parse_url( $payment_url, PHP_URL_SCHEME ) && 'pabilo.app' === wp_parse_url( $payment_url, PHP_URL_HOST ) ) {
-                // Security: Store Payment Link ID (if available) to verify webhook later
-                $link_id = '';
-                if ( isset( $data['paymentlink']['id'] ) ) {
-                    $link_id = $data['paymentlink']['id'];
-                } elseif ( isset( $data['id'] ) ) {
-                    $link_id = $data['id'];
-                } elseif ( isset( $data['payment_link']['id'] ) ) {
-                    $link_id = $data['payment_link']['id'];
-                } elseif ( isset( $data['uuid'] ) ) {
-                     $link_id = $data['uuid'];
-                }
-                
-                if ( empty( $link_id ) ) {
-                    wc_add_notice( __( 'Pabilo no devolvió el identificador del enlace de pago.', 'pabilo-payment-gateway-for-woocommerce' ), 'error' );
-                    return array( 'result' => 'failure' );
-                }
-                if ( ! empty( $link_id ) ) {
-                    $order->update_meta_data( '_pabilo_payment_link_id', $link_id );
-                    $order->update_meta_data( '_pabilo_payment_url', $payment_url );
-                    $order->update_meta_data( '_pabilo_payment_link_amount', $amount );
-                    $order->update_meta_data( '_pabilo_payment_link_currency', $currency );
-                    $order->update_meta_data( '_pabilo_payment_link_bank_id', $user_bank_id );
-                    $link_user_id = isset( $data['paymentlink']['user_id'] ) ? $data['paymentlink']['user_id'] : get_option( 'pabilopg_admin_user_id', '' );
-                    if ( ! empty( $link_user_id ) ) {
-                        $order->update_meta_data( '_pabilo_payment_link_user_id', (string) $link_user_id );
-                    }
-                    $order->save();
-                }
-
-				return array(
-					'result'   => 'success',
-					'redirect' => $payment_url,
-				);
-			}
+            $link = $data['paymentlink'] ?? null;
+            if ( is_array( $link ) && isset( $link['id'], $link['url'], $link['user_id'], $link['amount'], $link['currency'] )
+                && is_string( $link['id'] ) && preg_match( '/^[a-f0-9]{24}$/D', $link['id'] )
+                && ( 'https://pabilo.app/pay/' . $link['id'] ) === $link['url']
+                && ! empty( $link['user_id'] ) && $this->same_accounts( $link )
+                && $this->get_api_currency( $link['currency'] ) === $currency
+                && is_numeric( $link['amount'] ) && abs( (float) $link['amount'] - $current_amount ) < 0.00001 ) {
+                $this->save_link( $order, $link, $current_amount, $currency );
+                return array( 'result' => 'success', 'redirect' => $link['url'] );
+            }
 
             // Do not persist a raw response body: it may contain merchant or customer data.
             $this->report_payment_link_failure( $order, $response_code, $data );
@@ -566,6 +593,7 @@ function pabilopg_gateway_init() {
 				'https://api.pabilo.app/paymentlink/' . rawurlencode( $payment_link_id ) . '/patch',
 				array(
 					'method'  => 'PATCH',
+                'redirection' => 0,
 					'headers' => array(
 						'Content-Type' => 'application/json',
 						'appkey'      => $api_key,
@@ -593,13 +621,13 @@ function pabilopg_gateway_init() {
 		}
 
         /** Read authoritative status from Pabilo; never trust webhook fields alone. */
-        private function get_payment_link_info( $payment_link_id, $api_key ) {
-            if ( '' === (string) $payment_link_id || '' === (string) $api_key ) {
+        private function get_payment_link_info( $payment_link_id ) {
+            if ( ! is_string( $payment_link_id ) || ! preg_match( '/^[a-f0-9]{24}$/D', $payment_link_id ) ) {
                 return null;
             }
             $response = wp_remote_get(
-                'https://api.pabilo.app/paymentlink/' . rawurlencode( $payment_link_id ) . '/info',
-                array( 'headers' => array( 'appkey' => $api_key ), 'timeout' => 15 )
+                'https://api.pabilo.app/v2/paymentlink/' . rawurlencode( $payment_link_id ) . '/info',
+                array( 'headers' => array( 'Accept' => 'application/json' ), 'timeout' => 15, 'redirection' => 0 )
             );
             if ( is_wp_error( $response ) ) {
                 return null;
@@ -610,16 +638,47 @@ function pabilopg_gateway_init() {
                 return null;
             }
             $link = isset( $data['data']['payment_link'] ) ? $data['data']['payment_link'] : null;
-            if ( ! is_array( $link ) || ! isset( $link['id'], $link['status'] ) ) {
+            if ( ! is_array( $link ) || ! isset( $link['id'], $link['status'] ) || $link['id'] !== $payment_link_id ) {
                 return null;
             }
             return $link;
         }
 
+        /** A V2 link retains all methods. The scalar bank becomes the receiving bank after payment. */
+        private static function link_bank_ids( $link ) {
+            if ( ! isset( $link['methods'] ) ) {
+                return self::bank_ids( $link['user_bank_id'] ?? '' );
+            }
+            if ( ! is_array( $link['methods'] ) ) {
+                return array();
+            }
+            $ids = self::bank_ids( array_column( $link['methods'], 'user_bank_id' ) );
+            return count( $ids ) === count( $link['methods'] ) ? $ids : array();
+        }
+
+        private function same_accounts( $link ) {
+            $ids = self::link_bank_ids( $link );
+            return count( $ids ) === count( $this->user_bank_ids ) && ! array_diff( $this->user_bank_ids, $ids );
+        }
+
+        private function save_link( $order, $link, $amount, $currency ) {
+            $order->update_meta_data( '_pabilo_payment_link_id', $link['id'] );
+            $order->update_meta_data( '_pabilo_payment_url', 'https://pabilo.app/pay/' . $link['id'] );
+            $order->update_meta_data( '_pabilo_payment_link_amount', $amount );
+            $order->update_meta_data( '_pabilo_payment_link_currency', $currency );
+            $order->update_meta_data( '_pabilo_payment_link_bank_ids', self::link_bank_ids( $link ) );
+            $order->update_meta_data( '_pabilo_payment_link_user_id', $link['user_id'] );
+            $order->save();
+        }
+
         private function payment_link_matches_order( $link, $order ) {
-            $bank = (string) $order->get_meta( '_pabilo_payment_link_bank_id' );
-            if ( '' === $bank ) {
-                $bank = $this->user_bank_id;
+            // Historical orders only stored one account. Never add new destinations to an old order.
+            $banks = self::bank_ids( $order->get_meta( '_pabilo_payment_link_bank_ids' ) );
+            if ( empty( $banks ) ) {
+                $banks = self::bank_ids( $order->get_meta( '_pabilo_payment_link_bank_id' ) );
+            }
+            if ( empty( $banks ) && count( $this->user_bank_ids ) === 1 ) {
+                $banks = $this->user_bank_ids;
             }
             $owner = (string) $order->get_meta( '_pabilo_payment_link_user_id' );
             if ( '' === $owner ) {
@@ -627,7 +686,7 @@ function pabilopg_gateway_init() {
             }
             return isset( $link['id'], $link['user_bank_id'], $link['currency'], $link['amount'] )
                 && (string) $link['id'] === (string) $order->get_meta( '_pabilo_payment_link_id' )
-                && '' !== $bank && (string) $link['user_bank_id'] === $bank
+                && in_array( $link['user_bank_id'], $banks, true )
                 && ( '' === $owner || ( isset( $link['user_id'] ) && (string) $link['user_id'] === $owner ) )
                 && $this->get_api_currency( $link['currency'] ) === $this->get_api_currency( $order->get_currency() )
                 && '' !== $this->get_api_currency( $order->get_currency() )
@@ -667,7 +726,7 @@ function pabilopg_gateway_init() {
             if ( $order->is_paid() || $order->has_status( array( 'cancelled', 'refunded' ) ) ) {
                 return 200;
             }
-            $link = $this->get_payment_link_info( $link_id, $this->api_key );
+            $link = $this->get_payment_link_info( $link_id );
             if ( ! $link || $status !== $link['status'] || ! $this->payment_link_matches_order( $link, $order ) ) {
                 return 503;
             }

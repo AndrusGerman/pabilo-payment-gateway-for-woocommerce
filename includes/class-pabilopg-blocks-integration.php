@@ -44,7 +44,7 @@ final class Pabilo_PG_Blocks_Integration extends AbstractPaymentMethodType {
             'pabilopg-blocks-integration',
             plugins_url( $script_path, $plugin_file ),
             array( 'wc-blocks-registry', 'wc-settings', 'wp-element' ),
-            defined( 'PABILOPG_VERSION' ) ? PABILOPG_VERSION : '1.0.7',
+            defined( 'PABILOPG_VERSION' ) ? PABILOPG_VERSION : '1.1.0',
             true
         );
 
@@ -58,7 +58,7 @@ final class Pabilo_PG_Blocks_Integration extends AbstractPaymentMethodType {
         }
 
         return array(
-            'title'       => $this->gateway ? $this->gateway->get_title() : $this->get_setting( 'title', 'Pago Móvil / Transferencia (Pabilo)' ),
+            'title'       => $this->gateway ? $this->gateway->get_title() : $this->get_setting( 'title', 'Pagar con Pabilo' ),
             'description' => $this->gateway ? wp_strip_all_tags( $this->gateway->get_description() ) : wp_strip_all_tags( $this->get_setting( 'description' ) ),
             'supports'    => $supports,
             'icon'        => $this->gateway ? $this->gateway->icon : 'https://pabilo.app/pabilo_favicon_light.png',

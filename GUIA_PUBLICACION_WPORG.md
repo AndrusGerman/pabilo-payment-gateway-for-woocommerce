@@ -55,3 +55,16 @@ Muestran la configuración o uso en el dashboard. **Los nombres de archivo deben
 ## 4. Validar el Readme.txt
 El archivo `readme.txt` es vital para el directorio, ya que de ahí se extraen los detalles, versiones, requerimientos, preguntas frecuentes y capturas presentadas en la página web. Antes de enviar actualizaciones, verifica siempre la validez de este archivo en la herramienta oficial:
 👉 [Validador de Readme.txt de WordPress.org](https://wordpress.org/plugins/developers/readme-validator/)
+
+## Verificar y empaquetar
+
+Desde la raíz del repositorio, usa una copia descomprimida de WooCommerce para las pruebas locales. El script usa las clases de configuración, pasarela y bloques de WooCommerce con pedidos y respuestas de Pabilo simulados.
+
+```powershell
+php tests/gateway.php C:/ruta/woocommerce
+./deploy-to-svn.ps1 -ZipPath ../pabilo-payment-gateway-for-woocommerce.zip
+```
+
+El ZIP debe contener el PHP principal, los dos readme, la integración de bloques y `assets/js/pabilo-blocks.js` dentro de una sola carpeta con el slug del plugin. Este último recurso se ejecuta en la tienda y también debe estar en trunk y en cada versión de SVN. El material promocional se mantiene separado.
+
+Para preparar una copia SVN ya descargada, usa `./deploy-to-svn.ps1 -SvnDir C:/ruta/al/checkout`. Revisa los cambios y crea el tag de la versión siguiendo el procedimiento de publicación. Este script solo prepara los archivos locales.

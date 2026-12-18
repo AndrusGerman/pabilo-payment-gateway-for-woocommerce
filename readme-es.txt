@@ -4,13 +4,13 @@ Donate link: https://pabilo.app
 Tags: woocommerce, payment gateway, venezuela, banco de venezuela, mercantil, banesco, provincial, bolivares, pago movil, transferencia
 Requires at least: 5.0
 Tested up to: 7.0
-Stable tag: 1.0.8
+Stable tag: 1.1.0
 Requires PHP: 7.4
 Requires Plugins: woocommerce
 License: GPLv2 or later
 License URI: http://www.gnu.org/licenses/gpl-2.0.html
 
-Acepta pagos vía Pago Móvil y Transferencia Bancaria desde bancos de Venezuela (Banco de Venezuela, Mercantil, Banesco, Provincial) de forma fácil y segura usando Pabilo.
+Acepta Pago Móvil, transferencias y Binance con una o varias cuentas receptoras en el mismo enlace de Pabilo.
 
 == Description ==
 
@@ -18,27 +18,18 @@ La Pasarela de Pago Pabilo permite a las tiendas WooCommerce aceptar pagos de lo
 
 Este plugin actúa como interfaz para el servicio de pagos [Pabilo](https://pabilo.app). Al configurar la API Key, consientes el envío de datos de orden (monto, descripción, ID de orden) al servicio Pabilo para generar enlaces de pago y verificar transacciones. Consulta los [Términos de Uso de Pabilo](https://pabilo.app/terms) para más información sobre el tratamiento de datos.
 
-Simplemente configura tu API Key, selecciona tu cuenta bancaria receptora y comienza a aceptar pagos vía:
+Elige una o varias cuentas receptoras. Con varias cuentas, el comprador escoge el método de pago en Pabilo. Con una sola, accede directamente al formulario. Todas las opciones cobran el total del pedido de WooCommerce. Pabilo lo convierte a la moneda de cada cuenta.
 
-*   **Pago Móvil**
-*   **Transferencia Bancaria**
-
-Bancos soportados:
-*   Banco de Venezuela
-*   Mercantil
-*   Banesco
-*   Provincial
-*   Y otros bancos locales soportados por Pabilo.
-
-El plugin verifica los pagos automáticamente mediante webhooks y la API de Pabilo. Cuando el cliente reintenta pagar, se verifica y reutiliza un enlace pendiente compatible. Los cambios en el importe del pedido actualizan ese enlace mediante la API. Si el enlace ha expirado o cambia la cuenta receptora o la moneda del pedido, se genera uno nuevo; los errores temporales de conexión no crean duplicados.
+El plugin consulta la API de Pabilo antes de marcar un pedido como pagado. Si el comprador vuelve a pagar, se reutiliza el enlace pendiente compatible y se actualiza el importe si cambió. Si cambian las cuentas o la moneda se genera otro enlace. Durante la verificación o la revisión manual se mantiene el enlace original para consultar el estado del pago.
 
 == Installation ==
 
 1.  Sube los archivos del plugin al directorio `/wp-content/plugins/pabilo-payment-gateway-for-woocommerce`, o instálalo directamente desde la pantalla de plugins de WordPress.
 2.  Activa el plugin desde la pantalla de 'Plugins' en WordPress.
 3.  Ve a WooCommerce > Ajustes > Pagos > Pasarela de Pago Pabilo para configurarlo.
-4.  Ingresa tu **API Key** obtenida de tu panel de Pabilo.
-5.  Selecciona la cuenta bancaria donde deseas recibir los fondos.
+4.  Guarda una API Key de Pabilo con permisos de lectura de cuentas y escritura de enlaces. El perfil WordPress incluye ambos permisos. Asigna a la clave todas las cuentas que quieras mostrar.
+5.  En **Cuentas de cobro**, elige una o varias cuentas y guarda los cambios. Si reemplazas la clave, vuelve a elegir las cuentas.
+6.  Para actualizar desde una versión anterior, instala el ZIP sobre el plugin existente. Se conserva la cuenta que ya estaba seleccionada.
 
 == Frequently Asked Questions ==
 
@@ -48,7 +39,7 @@ Sí, necesitas una cuenta registrada en [pabilo.app](https://pabilo.app) para ob
 
 = ¿Qué bancos son soportados? =
 
-Soportamos transferencias y pago móvil de los principales bancos de Venezuela, incluyendo Banco de Venezuela, Mercantil, Banesco y Provincial.
+Puedes usar Binance y bancos como Banco de Venezuela, Mercantil, Banesco y Provincial. Se ocultan las cuentas desactivadas, bloqueadas, en papelera y las de notificaciones vinculadas como respaldo.
 
 = ¿Qué moneda utiliza el enlace de pago? =
 
@@ -64,6 +55,12 @@ Consultar cuentas y crear enlaces requieren accesos distintos. Usa la comprobaci
 2.  Opción de pago en el checkout.
 
 == Changelog ==
+
+= 1.1.0 =
+* Permite elegir varias cuentas receptoras para un solo enlace de pago V2.
+* Muestra Binance y otras cuentas disponibles sin depender de la marca antigua payment_link.
+* Conserva la selección anterior y verifica la cuenta que recibió el pago frente a las guardadas en el pedido.
+* Reutiliza el enlace durante la verificación y la revisión manual.
 
 = 1.0.8 =
 * Corrección: Registrar el estado HTTP y una causa segura de la API en las notas privadas del pedido cuando falla el enlace.

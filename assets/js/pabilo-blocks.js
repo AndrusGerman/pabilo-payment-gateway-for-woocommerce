@@ -6,7 +6,7 @@
 
     const settings = window.wc.wcSettings.getSetting( 'pabilo_gateway_data', {} );
     const createElement = window.wp.element.createElement;
-    const label = settings.title || 'Pago Móvil / Transferencia (Pabilo)';
+    const label = settings.title || 'Pagar con Pabilo';
 
     const Content = () => createElement(
         'div',
