@@ -4,7 +4,7 @@ Donate link: https://pabilo.app
 Tags: woocommerce, payment gateway, venezuela, bank transfer, pago movil
 Requires at least: 5.0
 Tested up to: 7.0
-Stable tag: 1.0.6
+Stable tag: 1.0.8
 Requires PHP: 7.4
 Requires Plugins: woocommerce
 License: GPLv2 or later
@@ -25,7 +25,7 @@ Configure your API key, choose the bank account to receive funds, and start acce
 
 Supported banks include Banco de Venezuela, Mercantil, Banesco, Provincial, and other banks supported by Pabilo.
 
-The plugin creates one secure payment link per order and verifies payment automatically via webhooks (with API verification). If the customer goes back and clicks Pay again, the same link is reused instead of creating duplicates. If the order total changes (e.g. cart edited), the existing link is updated via Pabilo’s PATCH API so there is still only one link per order.
+The plugin verifies payments automatically via webhooks and the Pabilo API. When the customer retries payment, a compatible pending link is verified and reused. Changes to the order total update that link through the API. Expired links or changes to the receiving bank or order currency require a new link; temporary API errors do not create duplicates.
 
 == Installation ==
 
@@ -45,12 +45,32 @@ Yes. Sign up at [pabilo.app](https://pabilo.app) to get your API credentials.
 
 The plugin supports transfers and Pago Móvil from major Venezuelan banks, including Banco de Venezuela, Mercantil, Banesco, and Provincial.
 
+= Which currency does the payment link use? =
+
+The link uses the WooCommerce order currency: USD, EUR, USDT or Venezuelan bolívares. The WooCommerce code VES is sent as VEF, the equivalent code expected by the Pabilo API. The plugin sends the original order amount; Pabilo manages conversion into the receiving account settlement currency. The plugin does not add a currency selector. For USDT, the order currency must already be USDT through your existing currency configuration.
+
+= Why can the bank list load while payment link creation is rejected? =
+
+Reading bank accounts and creating payment links require different access. Use the manual Pabilo access check in the gateway settings to identify authentication and route restrictions. The integration needs permission to create links for the selected receiving account. The check uses the saved key and an empty request that cannot create a link; reaching the route does not validate the bank account or guarantee a real checkout payment.
+
 == Screenshots ==
 
 1. Plugin settings in WooCommerce.
 2. Payment option at checkout.
 
 == Changelog ==
+
+= 1.0.8 =
+* Fix: Record HTTP status and a safe API reason in private order notes when link creation fails.
+* Feature: Add a manual administrator access check without generating payment links.
+* Privacy: Keep credentials, personal data and raw API responses out of diagnostics.
+
+= 1.0.7 =
+* Fix: Send the order currency explicitly and verify link amounts, retries and every webhook state.
+* Fix: Include runtime checkout JavaScript in release packages; keep directory artwork separate.
+* Fix: Render payment labels safely in the block checkout and editor.
+* Fix: Isolate checkout scripts and register the correct versioned asset.
+* Fix: Validate bank account configuration and show actionable connection errors.
 
 = 1.0.6 =
 * Fix: Prevent fatal error in filemtime when JS build file is missing.

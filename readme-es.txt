@@ -4,7 +4,7 @@ Donate link: https://pabilo.app
 Tags: woocommerce, payment gateway, venezuela, banco de venezuela, mercantil, banesco, provincial, bolivares, pago movil, transferencia
 Requires at least: 5.0
 Tested up to: 7.0
-Stable tag: 1.0.6
+Stable tag: 1.0.8
 Requires PHP: 7.4
 Requires Plugins: woocommerce
 License: GPLv2 or later
@@ -30,7 +30,7 @@ Bancos soportados:
 *   Provincial
 *   Y otros bancos locales soportados por Pabilo.
 
-El plugin genera un único enlace de pago por orden y verifica el pago automáticamente vía webhooks (con validación ante la API de Pabilo). Si el cliente vuelve atrás y vuelve a dar a Pagar, se reutiliza el mismo enlace en lugar de crear varios. Si el total de la orden cambia (por ejemplo al editar el carrito), el enlace existente se actualiza mediante la API PATCH de Pabilo, manteniendo un solo enlace por orden.
+El plugin verifica los pagos automáticamente mediante webhooks y la API de Pabilo. Cuando el cliente reintenta pagar, se verifica y reutiliza un enlace pendiente compatible. Los cambios en el importe del pedido actualizan ese enlace mediante la API. Si el enlace ha expirado o cambia la cuenta receptora o la moneda del pedido, se genera uno nuevo; los errores temporales de conexión no crean duplicados.
 
 == Installation ==
 
@@ -50,12 +50,32 @@ Sí, necesitas una cuenta registrada en [pabilo.app](https://pabilo.app) para ob
 
 Soportamos transferencias y pago móvil de los principales bancos de Venezuela, incluyendo Banco de Venezuela, Mercantil, Banesco y Provincial.
 
+= ¿Qué moneda utiliza el enlace de pago? =
+
+Utiliza la moneda del pedido de WooCommerce: USD, EUR, USDT o bolívares. El código VES de WooCommerce se envía como VEF, el código equivalente que espera la API de Pabilo. El plugin envía el importe original del pedido y Pabilo gestiona la conversión a la moneda de liquidación de la cuenta receptora. El plugin no agrega un selector de moneda. Para usar USDT, el pedido debe estar denominado en USDT mediante la configuración de monedas existente.
+
+= ¿Por qué carga la cuenta bancaria pero se rechaza la creación del enlace? =
+
+Consultar cuentas y crear enlaces requieren accesos distintos. Usa la comprobación manual de Pabilo en los ajustes de la pasarela para identificar errores de autenticación y restricciones de ruta. La integración debe tener permiso para crear enlaces con la cuenta receptora seleccionada. La comprobación usa la clave guardada y una solicitud vacía que no puede crear enlaces; acceder a la ruta no valida la cuenta bancaria ni garantiza un pago real en el checkout.
+
 == Screenshots ==
 
 1.  Página de configuración del plugin en WooCommerce.
 2.  Opción de pago en el checkout.
 
 == Changelog ==
+
+= 1.0.8 =
+* Corrección: Registrar el estado HTTP y una causa segura de la API en las notas privadas del pedido cuando falla el enlace.
+* Funcionalidad: Agregar una comprobación manual de acceso para administradores sin generar enlaces de pago.
+* Privacidad: Excluir credenciales, datos personales y respuestas completas de la API de los diagnósticos.
+
+= 1.0.7 =
+* Corrección: Enviar la moneda del pedido y verificar importe, reintentos y todos los estados notificados.
+* Corrección: Incluir el JavaScript del checkout en el ZIP de instalación.
+* Corrección: Mostrar el método de pago sin errores en el checkout de bloques y su editor.
+* Corrección: Aislar el script del checkout y registrar el recurso con su versión.
+* Corrección: Validar la configuración bancaria e informar los errores de conexión.
 
 = 1.0.6 =
 * Corrección: Previene error fatal en filemtime cuando el archivo JS compilado no existe.
